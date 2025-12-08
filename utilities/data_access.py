@@ -43,7 +43,7 @@ def _load_dataframe(query: str, params: Optional[list] = None) -> pd.DataFrame:
 
 
 def load_banking_metrics(period: str, *, rename: bool = True) -> pd.DataFrame:
-    query = "SELECT * FROM dbo.BankingMetrics WHERE PERIOD_TYPE = ?"
+    query = "SELECT * FROM dbo.BankingMetrics WHERE PERIOD_TYPE = %s"
     df = _load_dataframe(query, params=[period])
 
     if rename:
@@ -145,7 +145,7 @@ def load_valuation_universe(
         ) AS latest
         LEFT JOIN dbo.Sector_Map AS sm
             ON md.TICKER = sm.Ticker
-        WHERE md.TRADE_DATE >= ?
+        WHERE md.TRADE_DATE >= %s
           AND (md.PE IS NOT NULL
                OR md.PB IS NOT NULL
                OR md.PS IS NOT NULL
@@ -155,7 +155,7 @@ def load_valuation_universe(
     params = [start_date]
 
     if min_market_cap is not None:
-        query += "\n          AND COALESCE(latest.CUR_MKT_CAP, 0) >= ?"
+        query += "\n          AND COALESCE(latest.CUR_MKT_CAP, 0) >= %s"
         params.append(min_market_cap)
 
     df = _load_dataframe(query, params=params)

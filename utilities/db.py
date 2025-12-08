@@ -269,27 +269,76 @@ def fetch_table(table: str, *, schema: Optional[str] = None, db: str = "target")
     return read_sql(f"SELECT * FROM {qualified_table}", db=db)
 
 
+def _get_dclab_connection_string() -> Optional[str]:
+    """Get DClab connection string from environment or Streamlit secrets."""
+    # Check environment variable first
+    conn_str = os.getenv("DCLAB_CONNECTION_STRING")
+    if conn_str:
+        return conn_str
+
+    # Check Streamlit secrets
+    try:
+        import streamlit as st
+        secrets = getattr(st, "secrets", None)
+        if secrets is not None and "DCLAB_CONNECTION_STRING" in secrets:
+            return secrets["DCLAB_CONNECTION_STRING"]
+    except Exception:
+        pass
+
+    return None
+
+
 @contextmanager
 def get_dclab_connection() -> Iterable:
-    """Get a connection to the DClab Azure SQL database using Entra ID authentication.
+    """Get a connection to the DClab Azure SQL database.
 
-    This uses the shared DClab connection module with token caching.
+    Attempts connection methods in order:
+    1. Connection string from env/secrets (for Streamlit Cloud)
+    2. Azure Entra ID via local db_connection module (for local dev)
+    3. Falls back to TARGET_DB if neither available
     """
+    # Method 1: Try connection string (works on Streamlit Cloud)
+    dclab_conn_str = _get_dclab_connection_string()
+    if dclab_conn_str:
+        params = _parse_connection_string(dclab_conn_str)
+        try:
+            connection = pymssql.connect(**_build_connection_kwargs(params, autocommit=False))
+            try:
+                yield connection
+            finally:
+                connection.close()
+            return
+        except pymssql.Error:
+            pass  # Fall through to next method
+
+    # Method 2: Try Azure Entra ID module (works locally)
     try:
         from db_connection import get_dclab_connection as _get_dclab_conn
-    except ImportError as exc:
-        raise RuntimeError(
-            "DClab connection module not found. Ensure ~/db_connection.py exists."
-        ) from exc
+        connection = _get_dclab_conn()
+        if connection is not None:
+            try:
+                yield connection
+            finally:
+                connection.close()
+            return
+    except ImportError:
+        pass  # Fall through to fallback
 
-    connection = _get_dclab_conn()
-    if connection is None:
-        raise RuntimeError("Failed to connect to DClab database")
-
+    # Method 3: Fallback to TARGET_DB connection
     try:
-        yield connection
-    finally:
-        connection.close()
+        params = _parse_connection_string(_get_connection_string("target"))
+        connection = pymssql.connect(**_build_connection_kwargs(params, autocommit=False))
+        try:
+            yield connection
+        finally:
+            connection.close()
+        return
+    except Exception as exc:
+        raise RuntimeError(
+            "Could not connect to DClab database. Set DCLAB_CONNECTION_STRING "
+            "in environment/secrets, or ensure ~/db_connection.py exists for local dev, "
+            "or configure TARGET_DB_CONNECTION_STRING as fallback."
+        ) from exc
 
 
 def read_sql_dclab(query: str, params: Optional[Sequence] = None) -> pd.DataFrame:

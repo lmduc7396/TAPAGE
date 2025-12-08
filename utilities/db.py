@@ -1,8 +1,9 @@
-"""Database utilities using pymssql for SQL Server access."""
+"""Database utilities for SQL Server access (pymssql and pyodbc/DClab)."""
 
 from __future__ import annotations
 
 import os
+import sys
 from contextlib import contextmanager
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -16,6 +17,11 @@ TARGET_DB_ENV = "TARGET_DB_CONNECTION_STRING"
 
 # Default schema to use when callers pass an unqualified table name
 DEFAULT_SCHEMA = "dbo"
+
+# DClab connection module path
+DCLAB_MODULE_PATH = os.path.expanduser("~")
+if DCLAB_MODULE_PATH not in sys.path:
+    sys.path.insert(0, DCLAB_MODULE_PATH)
 
 
 def _get_connection_string(db: str) -> str:
@@ -263,9 +269,43 @@ def fetch_table(table: str, *, schema: Optional[str] = None, db: str = "target")
     return read_sql(f"SELECT * FROM {qualified_table}", db=db)
 
 
+@contextmanager
+def get_dclab_connection() -> Iterable:
+    """Get a connection to the DClab Azure SQL database using Entra ID authentication.
+
+    This uses the shared DClab connection module with token caching.
+    """
+    try:
+        from db_connection import get_dclab_connection as _get_dclab_conn
+    except ImportError as exc:
+        raise RuntimeError(
+            "DClab connection module not found. Ensure ~/db_connection.py exists."
+        ) from exc
+
+    connection = _get_dclab_conn()
+    if connection is None:
+        raise RuntimeError("Failed to connect to DClab database")
+
+    try:
+        yield connection
+    finally:
+        connection.close()
+
+
+def read_sql_dclab(query: str, params: Optional[Sequence] = None) -> pd.DataFrame:
+    """Execute a query on DClab and return results as DataFrame.
+
+    Note: DClab uses pyodbc which requires ? placeholders instead of %s.
+    """
+    with get_dclab_connection() as conn:
+        return pd.read_sql(query, conn, params=params)
+
+
 __all__ = [
     "get_connection",
+    "get_dclab_connection",
     "read_sql",
+    "read_sql_dclab",
     "execute",
     "upsert_dataframe",
     "table_exists",

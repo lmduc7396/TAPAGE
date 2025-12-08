@@ -1,4 +1,4 @@
-"""High-level data loading helpers for reading curated datasets from the warehouse."""
+"""High-level data loading helpers for reading curated datasets from DClab."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from typing import Optional
 import pandas as pd
 from dotenv import load_dotenv
 
-from utilities.db import get_connection
+from utilities.db import get_dclab_connection
 
 # Ensure environment variables from .env are available before any DB calls
 load_dotenv()
@@ -37,12 +37,13 @@ def _rename_metrics(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def _load_dataframe(query: str, params: Optional[list] = None) -> pd.DataFrame:
-    with get_connection(db="target") as conn:
+    """Load data from DClab Azure SQL database."""
+    with get_dclab_connection() as conn:
         return pd.read_sql(query, conn, params=params)
 
 
 def load_banking_metrics(period: str, *, rename: bool = True) -> pd.DataFrame:
-    query = "SELECT * FROM dbo.BankingMetrics WHERE PERIOD_TYPE = %s"
+    query = "SELECT * FROM dbo.BankingMetrics WHERE PERIOD_TYPE = ?"
     df = _load_dataframe(query, params=[period])
 
     if rename:
@@ -144,7 +145,7 @@ def load_valuation_universe(
         ) AS latest
         LEFT JOIN dbo.Sector_Map AS sm
             ON md.TICKER = sm.Ticker
-        WHERE md.TRADE_DATE >= %s
+        WHERE md.TRADE_DATE >= ?
           AND (md.PE IS NOT NULL
                OR md.PB IS NOT NULL
                OR md.PS IS NOT NULL
@@ -154,7 +155,7 @@ def load_valuation_universe(
     params = [start_date]
 
     if min_market_cap is not None:
-        query += "\n          AND COALESCE(latest.CUR_MKT_CAP, 0) >= %s"
+        query += "\n          AND COALESCE(latest.CUR_MKT_CAP, 0) >= ?"
         params.append(min_market_cap)
 
     df = _load_dataframe(query, params=params)
